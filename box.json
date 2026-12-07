@@ -1,0 +1,12 @@
+{
+    "dependencies":{
+        "coldbox":"^7.4.2+24"
+    },
+    "installPaths":{
+        "coldbox":"coldbox/"
+    },
+    "location":"forgeboxStorage",
+    "name":"blog_post",
+    "slug":"blogpost",
+    "version":"1.0.0"
+}
