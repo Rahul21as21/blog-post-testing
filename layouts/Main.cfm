@@ -79,17 +79,25 @@
 					    	<a class="bg text-white btn btn-white text-nowrap" href="#event.buildLink('main.popular')#">Popular</a>
 						</cfif>
 						<a class="bg text-white btn btn-white text-nowrap" href="#event.buildLink('main.faq')#">FAQ</a>
+						<a class="bg text-white btn btn-white text-nowrap" href="#event.buildLink('main.leaderboard')#">Leaderboard</a>
 						<cfif isAdminNav>
 					    	<a class="bg text-white btn btn-white text-nowrap" href="#event.buildLink('post.addedit_post')#">Create a Post</a>
 						</cfif>
 				    </div>
 
-					<div class="login ms-lg-auto me-lg-3 my-2 my-lg-0">
+					<div class="login ms-lg-auto me-lg-3 my-2 my-lg-0 d-flex align-items-center gap-2 flex-wrap">
 						<cfif NOT structKeyExists(session, "user")>
 							<form method="post">
                                 <button class="btn btn-info" name="login">Login</button>
                             </form>
 						<cfelse>
+							<span class="badge bg-light text-dark d-inline-flex align-items-center gap-2 px-2 py-2 shadow-sm">
+								<i class="bi bi-person-circle text-primary"></i>
+								<span class="fw-semibold">#encodeForHTML( session.keyExists("username") ? session.username : session.user )#</span>
+								<span class="badge bg-warning text-dark">
+									<i class="bi bi-fire me-1"></i>#session.keyExists("loginStreak") ? val(session.loginStreak) : 1#d
+								</span>
+							</span>
 							<form method="post">
                                 <button class="btn btn-danger" name="logout">Logout</button>
                             </form>
