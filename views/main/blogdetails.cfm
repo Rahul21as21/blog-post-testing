@@ -57,6 +57,37 @@
             </div>
         </div>
 
+        <section id="post-quiz-section" class="card border-0 shadow-sm mb-5">
+            <div class="card-header bg-white py-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <div class="d-flex align-items-center gap-2">
+                    <i class="bi bi-lightning-charge-fill text-warning fs-5"></i>
+                    <span class="fw-semibold">Post-to-Quiz Challenge</span>
+                    <span class="badge bg-primary-subtle text-primary border">3 or 5 Questions &middot; Earn XP</span>
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                    <a href="#event.buildLink('main.leaderboard')#" class="btn btn-sm btn-outline-secondary">
+                        <i class="bi bi-trophy me-1"></i>Leaderboard
+                    </a>
+                    <button type="button" id="startQuizBtn" class="btn btn-sm btn-primary fw-semibold"
+                            data-postid="#encodeForHTMLAttribute(blog.id)#"
+                            data-generate-url="#encodeForHTMLAttribute(event.buildLink('main.quiz_generate'))#"
+                            data-submit-url="#encodeForHTMLAttribute(event.buildLink('main.quiz_submit'))#"
+                            data-login-url="#encodeForHTMLAttribute(event.buildLink('main.login'))#">
+                        <i class="bi bi-patch-question me-1"></i>Test Your Knowledge
+                    </button>
+                </div>
+            </div>
+            <div id="quizBody" class="card-body d-none">
+                <div id="quizAlert" class="d-none"></div>
+                <div id="quizQuestionsContainer"></div>
+                <div id="quizActions" class="mt-3 d-none">
+                    <button type="button" id="submitQuizBtn" class="btn btn-success fw-semibold px-4">
+                        <i class="bi bi-check2-circle me-1"></i>Submit Quiz &amp; Claim XP
+                    </button>
+                </div>
+            </div>
+        </section>
+
         <cfset isEditing = prc.keyExists("editComment") AND isQuery(prc.editComment) AND prc.editComment.recordCount />
         <cfset isLoggedIn = structKeyExists(session, "userId") AND len(trim(session.userId)) />
         <section id="comments-section" class="mt-4 mb-5">
@@ -182,5 +213,166 @@
             </div>
         </section>
     </div>
+    <script>
+        (function () {
+            const startBtn = document.getElementById('startQuizBtn');
+            const submitBtn = document.getElementById('submitQuizBtn');
+            const quizBody = document.getElementById('quizBody');
+            const quizAlert = document.getElementById('quizAlert');
+            const quizContainer = document.getElementById('quizQuestionsContainer');
+            const quizActions = document.getElementById('quizActions');
+            if (!startBtn) return;
+
+            function setQuizAlert(type, msg) {
+                quizAlert.className = 'alert alert-' + type + ' mb-3';
+                quizAlert.textContent = msg;
+            }
+
+            function renderQuestions(questions, isLoggedIn, attempt) {
+                quizContainer.innerHTML = '';
+                questions.forEach(function (q, idx) {
+                    const card = document.createElement('div');
+                    card.className = 'p-3 border rounded mb-3 bg-light quiz-question-card';
+                    card.dataset.qIndex = String(idx);
+
+                    const titleRow = document.createElement('div');
+                    titleRow.className = 'd-flex flex-wrap align-items-center justify-content-between gap-2 mb-2';
+
+                    const title = document.createElement('div');
+                    title.className = 'fw-semibold';
+                    title.textContent = (idx + 1) + '. ' + q.question;
+
+                    const diff = (q.difficulty || 'Medium');
+                    const diffBadge = document.createElement('span');
+                    let badgeClass = 'bg-warning text-dark';
+                    if (diff === 'Easy') badgeClass = 'bg-success';
+                    else if (diff === 'Hard') badgeClass = 'bg-danger';
+                    else if (diff === 'Extreme Hard') badgeClass = 'bg-dark';
+                    diffBadge.className = 'badge ' + badgeClass;
+                    diffBadge.textContent = diff;
+
+                    titleRow.appendChild(title);
+                    titleRow.appendChild(diffBadge);
+                    card.appendChild(titleRow);
+
+                    const optsWrap = document.createElement('div');
+                    optsWrap.className = 'd-flex flex-column gap-2';
+                    q.options.forEach(function (optText, optIdx) {
+                        const label = document.createElement('label');
+                        label.className = 'form-check d-flex align-items-center gap-2 p-2 rounded border bg-white mb-0';
+                        label.style.cursor = 'pointer';
+
+                        const radio = document.createElement('input');
+                        radio.type = 'radio';
+                        radio.className = 'form-check-input mt-0';
+                        radio.name = 'quiz_q_' + idx;
+                        radio.value = String(optIdx);
+                        if (attempt && attempt.completed) {
+                            radio.disabled = true;
+                        }
+
+                        const span = document.createElement('span');
+                        span.className = 'small';
+                        span.textContent = optText;
+
+                        label.appendChild(radio);
+                        label.appendChild(span);
+                        optsWrap.appendChild(label);
+                    });
+                    card.appendChild(optsWrap);
+
+                    const feedback = document.createElement('div');
+                    feedback.className = 'quiz-feedback small mt-2 d-none';
+                    card.appendChild(feedback);
+
+                    quizContainer.appendChild(card);
+                });
+
+                if (attempt && attempt.completed) {
+                    setQuizAlert('info', 'You already completed this quiz! Score: ' + attempt.score + '/' + attempt.total + ' (' + attempt.xpEarned + ' XP earned).');
+                    quizActions.classList.add('d-none');
+                } else if (!isLoggedIn) {
+                    setQuizAlert('warning', 'Log in to submit your answers and claim XP on the Top Learners Leaderboard.');
+                    quizActions.classList.add('d-none');
+                } else {
+                    quizAlert.className = 'd-none';
+                    quizActions.classList.remove('d-none');
+                }
+            }
+
+            startBtn.addEventListener('click', async function () {
+                const postid = startBtn.dataset.postid;
+                const genUrl = startBtn.dataset.generateUrl;
+                startBtn.disabled = true;
+                startBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Loading Quiz...';
+                quizBody.classList.remove('d-none');
+
+                try {
+                    const res = await fetch(genUrl + (genUrl.indexOf('?') >= 0 ? '&' : '?') + 'postid=' + encodeURIComponent(postid));
+                    const data = await res.json();
+                    if (!data.success) {
+                        setQuizAlert('danger', data.error || 'Unable to load quiz right now.');
+                    } else {
+                        renderQuestions(data.questions || [], !!data.isLoggedIn, data.attempt || null);
+                    }
+                } catch (e) {
+                    setQuizAlert('danger', 'Unable to load quiz right now. Please try again.');
+                } finally {
+                    startBtn.disabled = false;
+                    startBtn.innerHTML = '<i class="bi bi-patch-question me-1"></i>Test Your Knowledge';
+                }
+            });
+
+            if (submitBtn) {
+                submitBtn.addEventListener('click', async function () {
+                    const postid = startBtn.dataset.postid;
+                    const submitUrl = startBtn.dataset.submitUrl;
+                    const cards = quizContainer.querySelectorAll('.quiz-question-card');
+                    const formData = new URLSearchParams();
+                    formData.append('postid', postid);
+
+                    for (let i = 0; i < cards.length; i++) {
+                        const checked = cards[i].querySelector('input[type="radio"]:checked');
+                        if (!checked) {
+                            setQuizAlert('warning', 'Please select an answer for all ' + cards.length + ' questions before submitting.');
+                            return;
+                        }
+                        formData.append('a' + i, checked.value);
+                    }
+
+                    submitBtn.disabled = true;
+                    try {
+                        const res = await fetch(submitUrl, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                            body: formData.toString()
+                        });
+                        const data = await res.json();
+                        if (!data.success) {
+                            setQuizAlert('warning', data.error || 'Could not submit quiz.');
+                            return;
+                        }
+
+                        (data.results || []).forEach(function (r, idx) {
+                            const card = cards[idx];
+                            if (!card) return;
+                            card.querySelectorAll('input[type="radio"]').forEach(function (inp) { inp.disabled = true; });
+                            const fb = card.querySelector('.quiz-feedback');
+                            fb.classList.remove('d-none');
+                            fb.className = 'quiz-feedback small mt-2 fw-semibold ' + (r.isCorrect ? 'text-success' : 'text-danger');
+                            fb.textContent = (r.isCorrect ? 'Correct! ' : 'Incorrect. ') + (r.explanation || '');
+                        });
+
+                        setQuizAlert('success', 'Score: ' + data.score + '/' + data.total + ' — Earned +' + data.xpEarned + ' XP! (Your Total XP: ' + data.totalUserXp + ')');
+                        quizActions.classList.add('d-none');
+                    } catch (e) {
+                        setQuizAlert('danger', 'Unable to submit quiz right now. Please try again.');
+                    } finally {
+                        submitBtn.disabled = false;
+                    }
+                });
+            }
+        })();
+    </script>
     </cfif>
 </cfoutput>
