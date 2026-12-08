@@ -1,7 +1,7 @@
 component singleton {
 	property name="userDAO" inject="DAO.user";
 
-    public string function userRegistration( string username, string password){
+    public string function userRegistration( string username, string password, string nickname = "", string profilePhoto = "", string role = "user" ){
         return userDAO.userRegister( argumentcollection = arguments );
     }
 
@@ -35,5 +35,17 @@ component singleton {
 
     public struct function likeComment( string commentId, string userId ){
         return userDAO.likeComment( argumentcollection = arguments );
+    }
+
+    public void function updateProfile( required string userId, required string nickname, required string profilePhoto, string address = "", string state = "", string country = "", string bio = "" ){
+        return userDAO.updateProfile(
+            userId = arguments.userId,
+            nickname = arguments.nickname,
+            profilePhoto = arguments.profilePhoto,
+            address = arguments.address,
+            state = arguments.state,
+            country = arguments.country,
+            bio = arguments.bio
+        );
     }
 }

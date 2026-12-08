@@ -66,7 +66,7 @@ component {
 	 * ORM + Datasource Settings
 	 * --------------------------------------------------------------------------
 	 */
-	this.datasource = "	blogpost";
+	this.datasource = "blogpost";
 
 	/**
 	 * Fires when the application starts

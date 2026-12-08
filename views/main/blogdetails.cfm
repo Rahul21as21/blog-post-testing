@@ -108,16 +108,23 @@
             <cfif comment.recordCount>
                 <div class="d-flex flex-column gap-3 mb-4">
                     <cfloop query="#comment#">
-                        <cfset authorInitial = len(trim(comment.name)) ? uCase(left(trim(comment.name), 1)) : "?" />
+                        <cfset cDisplayName = (structKeyExists(comment, "display_name") AND len(trim(comment.display_name))) ? trim(comment.display_name) : trim(comment.name) />
+                        <cfset authorInitial = len(cDisplayName) ? uCase(left(cDisplayName, 1)) : "?" />
+                        <cfset hasAuthorPhoto = structKeyExists(comment, "author_photo") AND len(trim(comment.author_photo)) />
                         <div class="card border-0 shadow-sm bg-light-subtle">
                             <div class="card-body p-3 p-md-4">
                                 <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
                                     <div class="d-flex align-items-start gap-3">
-                                        <div class="rounded-circle bg-primary text-white d-flex align-items-center justify-content-center fw-bold flex-shrink-0" style="width: 40px; height: 40px;">
-                                            #encodeForHTML(authorInitial)#
-                                        </div>
+                                        <cfif hasAuthorPhoto>
+                                            <cfset cPhotoSrc = left(trim(comment.author_photo), 5) EQ "data:" ? trim(comment.author_photo) : "data:image/jpeg;base64," & trim(comment.author_photo) />
+                                            <img src="#cPhotoSrc#" alt="#encodeForHTMLAttribute(cDisplayName)#" class="rounded-circle flex-shrink-0" style="width: 40px; height: 40px; object-fit: cover;">
+                                        <cfelse>
+                                            <div class="rounded-circle bg-primary text-white d-flex align-items-center justify-content-center fw-bold flex-shrink-0" style="width: 40px; height: 40px;">
+                                                #encodeForHTML(authorInitial)#
+                                            </div>
+                                        </cfif>
                                         <div>
-                                            <h6 class="mb-1 fw-bold text-dark text-break">#encodeForHTML(comment.name)#</h6>
+                                            <h6 class="mb-1 fw-bold text-dark text-break">#encodeForHTML(cDisplayName)#</h6>
                                             <div class="d-flex flex-wrap align-items-center gap-2 small text-muted">
                                                 <span class="text-break"><i class="bi bi-envelope me-1"></i>#encodeForHTML(comment.email)#</span>
                                                 <cfif len(trim(comment.website))>
