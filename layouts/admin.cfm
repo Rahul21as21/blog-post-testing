@@ -69,15 +69,42 @@
 					<div class="ms-lg-2 me-lg-2 my-2 my-lg-0 d-flex align-items-center gap-2 flex-wrap flex-lg-nowrap">
 					    <a class="bg text-white btn btn-white text-nowrap" href="#event.buildLink('main.home')#">Blogs</a>
 					    <a class="bg text-white btn btn-white text-nowrap" href="#event.buildLink('main.popular')#">Popular</a>
+					    <a class="bg text-white btn btn-white text-nowrap" href="#event.buildLink('main.leaderboard')#">Leaderboard</a>
 					    <a class="bg text-white btn btn-white text-nowrap" href="#event.buildLink('post.addedit_post')#">Create a Post</a>
 				    </div>
 
-					<div class="adminlogin ms-lg-auto me-lg-3">
+					<div class="adminlogin ms-lg-auto me-lg-3 d-flex align-items-center gap-2">
 						<cfif NOT structKeyExists(session, "user")>
 							<form method="post">
                                 <button class="btn btn-info" name="login">Login</button>
                             </form>
 						<cfelse>
+							<div class="dropdown">
+								<button class="btn btn-light text-dark dropdown-toggle d-inline-flex align-items-center gap-1" type="button" id="profileDropdown" data-bs-toggle="dropdown" aria-expanded="false">
+									<cfif structKeyExists(session, "profilePhoto") AND len(trim(session.profilePhoto))>
+										<cfset local.navPhotoSrc = left(trim(session.profilePhoto), 5) EQ "data:" ? trim(session.profilePhoto) : "data:image/jpeg;base64," & trim(session.profilePhoto) />
+										<img src="#local.navPhotoSrc#" alt="Profile" class="rounded-circle" style="width: 24px; height: 24px; object-fit: cover;">
+									<cfelse>
+										<i class="bi bi-person-circle text-primary me-1"></i>
+									</cfif>
+									<cfset local.navDisplayName = (structKeyExists(session, "nickname") AND len(trim(session.nickname))) ? session.nickname : (session.keyExists("username") ? session.username : session.user) />
+									<span class="fw-semibold">#encodeForHTML( local.navDisplayName )#</span>
+								</button>
+								<ul class="dropdown-menu dropdown-menu-end shadow-lg border-0 p-2" aria-labelledby="profileDropdown" style="z-index: 1040;">
+									<li><a class="dropdown-item rounded-2 py-2" href="#event.buildLink('main.leaderboard')#"><i class="bi bi-trophy text-warning me-2"></i>View Leaderboard</a></li>
+									<li><hr class="dropdown-divider my-1"></li>
+									<li><a class="dropdown-item rounded-2 py-2" href="#event.buildLink('main.home')###profileModal"><i class="bi bi-pencil text-primary me-2"></i>Edit Profile</a></li>
+									<li><a class="dropdown-item rounded-2 py-2" href="#event.buildLink('main.home')###achievementsModal"><i class="bi bi-award-fill text-warning me-2"></i>Achievements & Streaks</a></li>
+									<li><hr class="dropdown-divider my-1"></li>
+									<li>
+										<form method="post" class="m-0">
+											<button type="submit" name="logout" class="dropdown-item rounded-2 py-2 text-danger w-100 text-start">
+												<i class="bi bi-box-arrow-right me-2"></i>Logout
+											</button>
+										</form>
+									</li>
+								</ul>
+							</div>
 							<form method="post">
                                 <button class="btn btn-danger" name="logout">Logout</button>
                             </form>
@@ -88,6 +115,8 @@
                             <cfset structDelete(session, "user") />
                             <cfset structDelete(session, "userId") />
                             <cfset structDelete(session, "username") />
+                            <cfset structDelete(session, "nickname") />
+                            <cfset structDelete(session, "profilePhoto") />
                             <cflocation url="#event.buildLink("main.login")#" addtoken="false" />
 						<cfelseif structKeyExists(form, "login")>
 							<cflocation url="#event.buildLink("main.login")#" addtoken="false" />
@@ -144,6 +173,12 @@
                                 <img src="assets/images/Firefly_RemoveBackground.png" width="34" height="34" style="width: 34px; height: 34px; max-width: none; object-fit: contain;">
                             </span>
                             FAQ / Help Center</a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link d-flex align-items-center #currentpage contains 'main.leaderboard' ? 'active' : ''#" href="#event.buildLink('main.leaderboard')#">
+                            <i class="bi bi-trophy me-2"></i>
+                            Leaderboard
+                        </a>
                     </li>
                 </ul>
             </div>
@@ -222,6 +257,9 @@
             })
         })
     </script>
+    <style>
+        header, header .navbar { overflow: visible !important; z-index: 1030 !important; }
+    </style>
 </body>
 </html>
 </cfoutput>

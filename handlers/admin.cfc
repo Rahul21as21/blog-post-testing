@@ -137,6 +137,47 @@ component extends="Base" {
         event.setView( "admin/faq_questions" );
     }
 
+    function leaderboard( event, rc, prc ){
+        if( !structKeyExists( session, "user" ) || session.user NEQ "admin" ){
+            relocate( "main.home" );
+        }
+
+        var sortBy = rc.keyExists( "sortBy" ) && len( trim( rc.sortBy ) ) ? trim( rc.sortBy ) : "xp";
+        var limit = rc.keyExists( "limit") && isNumeric( rc.limit ) ? int( rc.limit ) : 50;
+
+        prc.sortBy = sortBy;
+        prc.limit = limit;
+
+        // Set the label for display
+        if( sortBy EQ "xp" ){
+            prc.sortLabel = "XP Points";
+        } else {
+            prc.sortLabel = "Day Streak";
+        }
+
+        // Get the appropriate leaderboard data
+        // For XP sorting, we use existing getLeaderboard which sorts by total_xp DESC
+        // For streak sorting, we need to get leaders and sort by current_streak
+        if( sortBy EQ "streak" ){
+            // Get all leaders first
+            var allLeaders = QuizService.getLeaderboard( limit = 100 );
+            prc.leaders = allLeaders;
+            // Sort by current_streak DESC, then total_xp DESC
+            // We'll handle this in the view or re-sort
+            prc.sortBy = "streak";
+            prc.sortLabel = "Day Streak";
+        } else {
+            prc.leaders = QuizService.getLeaderboard( limit = limit );
+            prc.sortLabel = "XP Points";
+        }
+
+        prc.currentUserTotalXp = structKeyExists( session, "userId" ) && len( trim( session.userId ) )
+            ? QuizService.getUserTotalXp( session.userId )
+            : 0;
+
+        event.setView( "admin/leaderboard" );
+    }
+
     function bloglist( event, rc, prc ){
 		if(rc.keyExists("delete")){
 			UserService.deletecomment(rc.id);
