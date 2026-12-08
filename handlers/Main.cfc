@@ -5,6 +5,7 @@ component extends="Base" {
 	property name="UserService" inject="UserService";
 	property name="AIService" inject="AIService";
 	property name="FAQService" inject="FAQService";
+	property name="QuizService" inject="QuizService";
 
 	/**
 	 * Default Action
@@ -141,6 +142,13 @@ component extends="Base" {
 				session.user = userdetails.role;
 				session.userId = userdetails.id;
 				session.username = userdetails.username;
+				if( !structKeyExists( variables, "QuizService" ) ){
+					variables.QuizService = getInstance( "QuizService" );
+				}
+				var streakInfo = QuizService.recordUserLogin( userdetails.id, userdetails.username );
+				session.loginStreak = streakInfo.currentStreak;
+				session.streakPoints = streakInfo.streakPoints;
+				session.streakXp = streakInfo.streakXp;
 
 				if(userdetails.role == 'admin'){
 					relocate('admin.admin_home');
@@ -229,6 +237,148 @@ component extends="Base" {
 		event.setView( "main/notFound" );
 	}
 
+
+	function quiz_generate( event, rc, prc ){
+		var postid = rc.keyExists( "postid" ) ? trim( rc.postid ) : "";
+		if( !len( postid ) ){
+			return event.renderData( type="json", data={ "success": false, "error": "Post ID is required." } );
+		}
+		if( !structKeyExists( variables, "QuizService" ) ){
+			variables.QuizService = getInstance( "QuizService" );
+		}
+		if( !structKeyExists( variables, "AIService" ) ){
+			variables.AIService = getInstance( "AIService" );
+		}
+		var blog = PostService.blogpostlist( postid );
+		if( !blog.recordCount ){
+			return event.renderData( type="json", data={ "success": false, "error": "Published post not found." }, statusCode=404 );
+		}
+
+		var cached = QuizService.getCachedQuiz( postid );
+		var questions = [];
+		if( cached.found ){
+			questions = cached.questions;
+		} else {
+			var gen = AIService.generatePostQuiz( blog.post_title, blog.post_description, blog.category_title ?: "General" );
+			if( !gen.success ){
+				return event.renderData( type="json", data=gen );
+			}
+			questions = gen.questions;
+			QuizService.saveCachedQuiz( postid, questions );
+		}
+
+		// Strip correctIndex before sending to browser
+		var publicQuestions = [];
+		for( var qItem in questions ){
+			arrayAppend( publicQuestions, {
+				"question": qItem.question,
+				"difficulty": qItem.difficulty ?: "Medium",
+				"options": qItem.options
+			} );
+		}
+
+		var attemptInfo = { "completed": false, "score": 0, "total": arrayLen( questions ), "xpEarned": 0 };
+		if( structKeyExists( session, "userId" ) && len( trim( session.userId ) ) ){
+			var att = QuizService.getUserAttempt( postid, session.userId );
+			if( att.recordCount ){
+				attemptInfo = {
+					"completed": true,
+					"score": val( att.score ),
+					"total": val( att.totalQuestions ),
+					"xpEarned": val( att.xpEarned )
+				};
+			}
+		}
+
+		return event.renderData( type="json", data={
+			"success": true,
+			"isLoggedIn": structKeyExists( session, "user" ),
+			"questions": publicQuestions,
+			"attempt": attemptInfo
+		} );
+	}
+
+	function quiz_submit( event, rc, prc ){
+		if( !structKeyExists( session, "user" ) || !structKeyExists( session, "userId" ) || !len( trim( session.userId ) ) ){
+			return event.renderData( type="json", data={ "success": false, "error": "Please log in to submit your quiz and earn XP." }, statusCode=401 );
+		}
+		if( !structKeyExists( variables, "QuizService" ) ){
+			variables.QuizService = getInstance( "QuizService" );
+		}
+		var postid = rc.keyExists( "postid" ) ? trim( rc.postid ) : "";
+		if( !len( postid ) ){
+			return event.renderData( type="json", data={ "success": false, "error": "Post ID is required." } );
+		}
+		var cached = QuizService.getCachedQuiz( postid );
+		if( !cached.found || !arrayLen( cached.questions ) ){
+			return event.renderData( type="json", data={ "success": false, "error": "Quiz not found for this post. Please generate it first." } );
+		}
+
+		var existing = QuizService.getUserAttempt( postid, session.userId );
+		if( existing.recordCount ){
+			return event.renderData( type="json", data={
+				"success": false,
+				"alreadyCompleted": true,
+				"error": "You already completed this quiz and earned " & val( existing.xpEarned ) & " XP!"
+			} );
+		}
+
+		var blog = PostService.blogpostlist( postid );
+		var catTitle = blog.recordCount && len( trim( blog.category_title ) ) ? trim( blog.category_title ) : "General";
+
+		var questions = cached.questions;
+		var score = 0;
+		var results = [];
+		for( var i = 1; i <= arrayLen( questions ); i++ ){
+			var qItem = questions[ i ];
+			var ansKey = "a" & ( i - 1 );
+			var selectedIdx = rc.keyExists( ansKey ) && isNumeric( rc[ ansKey ] ) ? int( val( rc[ ansKey ] ) ) : -1;
+			var correctIdx = int( val( qItem.correctIndex ) );
+			var isCorrect = ( selectedIdx EQ correctIdx );
+			if( isCorrect ){
+				score++;
+			}
+			arrayAppend( results, {
+				"selectedIndex": selectedIdx,
+				"correctIndex": correctIdx,
+				"isCorrect": isCorrect,
+				"explanation": qItem.explanation ?: ""
+			} );
+		}
+
+		var totalQ = arrayLen( questions );
+		var xpEarned = ( score * 20 ) + ( score EQ totalQ ? 10 : 0 );
+		var uname = structKeyExists( session, "username" ) && len( trim( session.username ) ) ? session.username : session.user;
+		QuizService.saveAttempt( postid, session.userId, uname, catTitle, score, totalQ, xpEarned );
+		var totalUserXp = QuizService.getUserTotalXp( session.userId );
+
+		return event.renderData( type="json", data={
+			"success": true,
+			"score": score,
+			"total": totalQ,
+			"xpEarned": xpEarned,
+			"totalUserXp": totalUserXp,
+			"categoryTitle": catTitle,
+			"results": results
+		} );
+	}
+
+	function leaderboard( event, rc, prc ){
+		if( !structKeyExists( variables, "QuizService" ) ){
+			variables.QuizService = getInstance( "QuizService" );
+		}
+		var selectedCategory = rc.keyExists( "category" ) ? trim( rc.category ) : "";
+		prc.categoryList = CategoryService.listcategory();
+		prc.selectedCategory = selectedCategory;
+		prc.leaders = QuizService.getLeaderboard( categoryTitle = selectedCategory, limit = 25 );
+		prc.currentUserTotalXp = structKeyExists( session, "userId" ) && len( trim( session.userId ) )
+			? QuizService.getUserTotalXp( session.userId )
+			: 0;
+		prc.currentUserStreak = structKeyExists( session, "userId" ) && len( trim( session.userId ) )
+			? QuizService.getUserStreak( session.userId )
+			: { "currentStreak": 0, "streakPoints": 0, "streakXp": 0 };
+		event.setView( "main/leaderboard" );
+	}
 
 	/**
 	 * Produce some restfulf data
