@@ -369,6 +369,8 @@ component singleton {
         var params = {};
         var sql = "
             SELECT comments.id, comments.postId, posts.post_title, comments.name, comments.email, comments.website, comments.description, comments.createdAt,
+            u.profile_photo AS author_photo,
+            COALESCE(NULLIF(TRIM(u.nickname), ''), comments.name) AS display_name,
             (SELECT COUNT(*) FROM comment_likes cl WHERE cl.commentId = comments.id) AS like_count,
             CASE WHEN EXISTS (
                 SELECT 1 FROM comment_likes cl2 WHERE cl2.commentId = comments.id AND cl2.userId = :currentUserId
@@ -376,6 +378,8 @@ component singleton {
             FROM posts 
             INNER JOIN comments 
             ON comments.postId = posts.id
+            LEFT JOIN users u
+            ON (u.username = comments.name OR u.nickname = comments.name)
             WHERE posts.isActive = 1 AND posts.post_status = 'published' AND comments.isActive = 1
         ";
         params.currentUserId = { value: trim( arguments.currentUserId ), cfsqltype: "cf_sql_varchar", maxlength: "64" };

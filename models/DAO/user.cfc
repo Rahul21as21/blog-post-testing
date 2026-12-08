@@ -1,38 +1,60 @@
 component singleton {
 	property name="settings" inject="coldbox:setting:appSettings";
 
-    public string function userRegister( string username, string password){
+	public void function onDIComplete(){
+		try {
+			queryExecute( "ALTER TABLE users MODIFY COLUMN profile_photo LONGTEXT", {}, { datasource: settings.dsn } );
+		} catch( any e ){}
+	}
+
+    public string function userRegister( string username, string password, string nickname = "", string profilePhoto = "", string role = "user" ){
         var options = { datasource: settings.dsn };
         var sql = "
-            INSERT INTO users (username, password) 
+            INSERT INTO users (username, password, nickname, profile_photo, role, isActive)
             VALUES(
                 :username,
-                :password
+                :password,
+                :nickname,
+                :profilePhoto,
+                :role,
+                1
             )
         ";
 
         params.username = {value: arguments.username, cfsqltype: "cf_sql_varchar",  maxlength: "255"};
         params.password = {value: arguments.password, cfsqltype: "cf_sql_varchar",  maxlength: "255"};
+        params.nickname = {value: arguments.nickname, cfsqltype: "cf_sql_varchar",  maxlength: "255"};
+        params.profilePhoto = {value: arguments.profilePhoto, cfsqltype: "cf_sql_varchar",  maxlength: "255"};
+        params.role = {value: arguments.role, cfsqltype: "cf_sql_varchar",  maxlength: "50"};
 
         queryExecute( sql, params, options );
+        return "success";
     }
 
     public query function getUser(string username, string password){
         var options = { datasource: settings.dsn };
         var res =  "";
         var sql = "
-            SELECT * FROM users
-            WHERE 
-            username = :username 
+            SELECT id, username, password, nickname, profile_photo, address, state, country, bio, createdAt, role, isActive
+            FROM users
+            WHERE
+            username = :username
             AND
             password = :password
-            AND isActive = 1  
         ";
 
         params.username = {value: arguments.username, cfsqltype: "cf_sql_varchar",  maxlength: "255"};
         params.password = {value: arguments.password, cfsqltype: "cf_sql_varchar",  maxlength: "255"};
 
         res = queryExecute( sql, params, options );
+
+        // Filter for active users only (in case isActive column doesn't exist)
+        if( res.recordCount AND structKeyExists( res, "isActive" ) ){
+            res = queryFilter( res, function( row ){
+                return row.isActive == 1;
+            } );
+        }
+
         return res;
     }
 
@@ -134,12 +156,37 @@ component singleton {
     public function deletecomment( string id ){
         var options = { datasource: settings.dsn };
         var sql = "
-              UPDATE comments SET 
+              UPDATE comments SET
               isActive = 0
               WHERE id = :id
         ";
 
         params.id = {value: arguments.id, cfsqltype: "cf_sql_varchar", maxlength: "35"};
+
+        queryExecute( sql, params, options );
+    }
+
+    public void function updateProfile( required string userId, required string nickname, required string profilePhoto, string address = "", string state = "", string country = "", string bio = "" ){
+        var options = { datasource: settings.dsn };
+        var sql = "
+            UPDATE users SET
+                nickname = :nickname,
+                profile_photo = :profilePhoto,
+                address = :address,
+                state = :state,
+                country = :country,
+                bio = :bio,
+                updatedAt = NOW()
+            WHERE id = :userId
+        ";
+
+        params.userId = {value: trim( arguments.userId ), cfsqltype: "cf_sql_varchar", maxlength: "64"};
+        params.nickname = {value: arguments.nickname, cfsqltype: "cf_sql_varchar", maxlength: "255"};
+        params.profilePhoto = {value: arguments.profilePhoto, cfsqltype: "cf_sql_longvarchar"};
+        params.address = {value: arguments.address, cfsqltype: "cf_sql_varchar", maxlength: "255"};
+        params.state = {value: arguments.state, cfsqltype: "cf_sql_varchar", maxlength: "100"};
+        params.country = {value: arguments.country, cfsqltype: "cf_sql_varchar", maxlength: "100"};
+        params.bio = {value: arguments.bio, cfsqltype: "cf_sql_longvarchar"};
 
         queryExecute( sql, params, options );
     }

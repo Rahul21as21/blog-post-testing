@@ -32,4 +32,8 @@ component singleton {
 	public query function getLeaderboard( string categoryTitle = "", numeric limit = 25 ){
 		return quizDAO.getLeaderboard( argumentCollection = arguments );
 	}
+
+	public numeric function calculateStreakPoints( required numeric streakDays ){
+		return quizDAO.calculateStreakPoints( streakDays = arguments.streakDays );
+	}
 }
