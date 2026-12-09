@@ -97,7 +97,7 @@ jobs:
                 core.info(`Label "${targetLabel.name}" is already the only status label on #${issueNumber}. Skipping.`);
                 return;
               }
-
+ 
               for (const name of currentStatusNames) {
                 if (!targetLabel || name !== targetLabel.name) {
                   try {
