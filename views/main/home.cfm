@@ -1,4 +1,7 @@
 <cfoutput>
+
+    <cfset test = 'dev test' />
+    
     <cfset postList = prc.postList />
     <!--- <cfdump var="#postList#"/><cfabort> --->
     <cfset categoryList = prc.categoryList />
