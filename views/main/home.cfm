@@ -1,4 +1,8 @@
 <cfoutput>
+    <!--- conflict testing --->
+    <cfset test = 'test' />
+    <!--- conflict testing --->
+
     <cfset postList = prc.postList />
     <!--- <cfdump var="#postList#"/><cfabort> --->
     <cfset categoryList = prc.categoryList />
