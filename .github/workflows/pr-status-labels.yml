@@ -1,0 +1,208 @@
+# Auto-manages mutually exclusive status labels on Pull Requests:
+# - New Request       (#0E8A16): Newly opened or reopened pull request
+# - Changes Requested (#D93F0B): Reviewer submitted a review requesting changes
+# - Question          (#1D76DB): Reviewer asked a question in a review or comment
+# - Merge Completed   (#5319E7): Pull request has been merged
+
+name: PR Status Labels
+
+on:
+  pull_request:
+    types: [opened, reopened, closed]
+  pull_request_review:
+    types: [submitted]
+  pull_request_review_comment:
+    types: [created]
+  issue_comment:
+    types: [created]
+
+permissions:
+  pull-requests: write
+  issues: write
+  contents: read
+
+jobs:
+  manage-status-labels:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Update PR status label
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const STATUS_LABELS = {
+              NEW_REQUEST: {
+                name: 'New Request',
+                color: '0E8A16',
+                description: 'Newly opened pull request'
+              },
+              CHANGES_REQUESTED: {
+                name: 'Changes Requested',
+                color: 'D93F0B',
+                description: 'Reviewer found issues to fix'
+              },
+              QUESTION: {
+                name: 'Question',
+                color: '1D76DB',
+                description: 'Reviewer asked a question'
+              },
+              MERGE_COMPLETED: {
+                name: 'Merge Completed',
+                color: '5319E7',
+                description: 'Pull request has been merged'
+              }
+            };
+
+            const ALL_STATUS_NAMES = Object.values(STATUS_LABELS).map(l => l.name);
+            const { owner, repo } = context.repo;
+
+            async function ensureLabel(labelDef) {
+              try {
+                await github.rest.issues.getLabel({
+                  owner,
+                  repo,
+                  name: labelDef.name
+                });
+              } catch (err) {
+                if (err.status === 404) {
+                  await github.rest.issues.createLabel({
+                    owner,
+                    repo,
+                    name: labelDef.name,
+                    color: labelDef.color,
+                    description: labelDef.description
+                  });
+                  core.info(`Created missing label "${labelDef.name}".`);
+                } else {
+                  throw err;
+                }
+              }
+            }
+
+            async function setStatusLabel(issueNumber, targetLabel, reason) {
+              const { data: currentLabels } = await github.rest.issues.listLabelsOnIssue({
+                owner,
+                repo,
+                issue_number: issueNumber
+              });
+
+              const currentStatusNames = currentLabels
+                .map(l => l.name)
+                .filter(name => ALL_STATUS_NAMES.includes(name));
+
+              if (
+                targetLabel &&
+                currentStatusNames.length === 1 &&
+                currentStatusNames[0] === targetLabel.name
+              ) {
+                core.info(`Label "${targetLabel.name}" is already the only status label on #${issueNumber}. Skipping.`);
+                return;
+              }
+
+              for (const name of currentStatusNames) {
+                if (!targetLabel || name !== targetLabel.name) {
+                  try {
+                    await github.rest.issues.removeLabel({
+                      owner,
+                      repo,
+                      issue_number: issueNumber,
+                      name
+                    });
+                  } catch (err) {
+                    // Ignore if label is not on the PR
+                  }
+                }
+              }
+
+              if (targetLabel) {
+                await ensureLabel(targetLabel);
+                if (!currentStatusNames.includes(targetLabel.name)) {
+                  await github.rest.issues.addLabels({
+                    owner,
+                    repo,
+                    issue_number: issueNumber,
+                    labels: [targetLabel.name]
+                  });
+                }
+                core.info(`Applied "${targetLabel.name}" to #${issueNumber}: ${reason}`);
+              } else {
+                core.info(`Removed all status labels from #${issueNumber}: ${reason}`);
+              }
+            }
+
+            function hasQuestion(text) {
+              if (!text) return false;
+              const cleaned = text
+                .replace(/```[\s\S]*?```/g, '')
+                .replace(/`[^`]*`/g, '')
+                .replace(/https?:\/\/\S+/g, '');
+              return cleaned.includes('?');
+            }
+
+            const eventName = context.eventName;
+            const payload = context.payload;
+
+            if (eventName === 'issue_comment') {
+              if (!payload.issue || !payload.issue.pull_request) {
+                core.info('Issue comment is not on a pull request. Exiting.');
+                return;
+              }
+              const comment = payload.comment;
+              if (comment.user && comment.user.type === 'Bot') {
+                core.info('Ignoring bot comment.');
+                return;
+              }
+              if (comment.user && payload.issue.user && comment.user.login === payload.issue.user.login) {
+                core.info('Ignoring comment by PR author.');
+                return;
+              }
+              if (hasQuestion(comment.body)) {
+                await setStatusLabel(payload.issue.number, STATUS_LABELS.QUESTION, 'Reviewer asked a question in PR comment.');
+              }
+              return;
+            }
+
+            if (eventName === 'pull_request_review_comment') {
+              const comment = payload.comment;
+              const pr = payload.pull_request;
+              if (comment.user && comment.user.type === 'Bot') {
+                core.info('Ignoring bot review comment.');
+                return;
+              }
+              if (comment.user && pr.user && comment.user.login === pr.user.login) {
+                core.info('Ignoring review comment by PR author.');
+                return;
+              }
+              if (hasQuestion(comment.body)) {
+                await setStatusLabel(pr.number, STATUS_LABELS.QUESTION, 'Reviewer asked a question in review comment.');
+              }
+              return;
+            }
+
+            if (eventName === 'pull_request_review') {
+              const review = payload.review;
+              const pr = payload.pull_request;
+              if (review.user && pr.user && review.user.login === pr.user.login) {
+                core.info('Ignoring review by PR author.');
+                return;
+              }
+              if (review.state === 'changes_requested') {
+                await setStatusLabel(pr.number, STATUS_LABELS.CHANGES_REQUESTED, 'Reviewer requested changes.');
+              } else if (hasQuestion(review.body)) {
+                await setStatusLabel(pr.number, STATUS_LABELS.QUESTION, 'Reviewer asked a question in review.');
+              }
+              return;
+            }
+
+            if (eventName === 'pull_request') {
+              const pr = payload.pull_request;
+              const action = payload.action;
+              if (action === 'opened' || action === 'reopened') {
+                await setStatusLabel(pr.number, STATUS_LABELS.NEW_REQUEST, `PR ${action}.`);
+              } else if (action === 'closed') {
+                if (pr.merged) {
+                  await setStatusLabel(pr.number, STATUS_LABELS.MERGE_COMPLETED, 'PR was merged.');
+                } else {
+                  await setStatusLabel(pr.number, null, 'PR closed without merging.');
+                }
+              }
+            }
