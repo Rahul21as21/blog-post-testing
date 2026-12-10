@@ -49,6 +49,7 @@ jobs:
               MERGED:   { name: 'Merge Completed',   color: '5319E7', description: 'Pull request has been merged' },
             };
             const statusNames = Object.values(STATUS).map(s => s.name);
+            const statusNamesLower = statusNames.map(s => s.toLowerCase());
 
             // ---------- Helpers ----------
             const { owner, repo } = context.repo;
@@ -78,18 +79,19 @@ jobs:
               const { data } = await github.rest.issues.listLabelsOnIssue({
                 owner, repo, issue_number, per_page: 100,
               });
-              return data.map(l => l.name).filter(n => statusNames.includes(n));
+              return data.map(l => l.name).filter(n => statusNamesLower.includes(n.toLowerCase()));
             }
 
             async function setStatusLabel(label, reason) {
               await ensureLabel(label);
               const current = await currentStatusLabels();
               for (const name of current) {
-                if (name !== label.name) {
+                if (name.toLowerCase() !== label.name.toLowerCase()) {
                   await github.rest.issues.removeLabel({ owner, repo, issue_number, name });
                 }
               }
-              if (!current.includes(label.name)) {
+              const hasTargetLabel = current.some(name => name.toLowerCase() === label.name.toLowerCase());
+              if (!hasTargetLabel) {
                 await github.rest.issues.addLabels({
                   owner, repo, issue_number, labels: [label.name],
                 });
