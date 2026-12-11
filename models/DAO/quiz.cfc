@@ -105,13 +105,8 @@ component singleton {
 					totalDays = val( existing.totalLoginDays );
 
 					if( lastStr NEQ todayStr ){
-						var dayDiff = dateDiff( "d", parseDateTime( lastStr ), parseDateTime( todayStr ) );
-						if( dayDiff == 1 ){
-							currentStreak++;
-						} else if( dayDiff > 1 ){
-							currentStreak = 1;
-						}
 						totalDays++;
+						currentStreak = totalDays;
 						if( currentStreak > longestStreak ){
 							longestStreak = currentStreak;
 						}

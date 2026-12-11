@@ -1,6 +1,8 @@
-# Runs when the "Process Testing" label is manually added to a Pull Request:
-# - Success (#0E8A16): Process testing passed
-# - Failed  (#D93F0B): Process testing failed
+# Runs when the "Process Testing" label is manually added to a Pull Request.
+# Step 1: automatic code review of the PR's changes compared with its base branch.
+#   - Posts one report comment on the PR (updated on every run)
+#   - Success (#0E8A16): no errors found      - Failed (#D93F0B): one or more errors found
+#   - Removes the "Process Testing" label when done, so it can be added again to re-run
 
 name: PR Process Testing
 
@@ -13,81 +15,357 @@ permissions:
   issues: write
   contents: read
 
+concurrency:
+  group: process-testing-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   process-testing:
     if: github.event.label.name == 'Process Testing'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Run process testing and apply result label
+      - name: Review the PR changes and apply the result label
         uses: actions/github-script@v7
         with:
           script: |
+            // ===================== Settings (change these) =====================
+            const TRIGGER_LABEL = 'Process Testing';
+
             const TEST_LABELS = {
-              SUCCESS: {
-                name: 'Success',
-                color: '0E8A16',
-                description: 'Process testing passed'
-              },
-              FAILED: {
-                name: 'Failed',
-                color: 'D93F0B',
-                description: 'Process testing failed'
-              }
+              SUCCESS: { name: 'Success', color: '0E8A16', description: 'Process testing passed' },
+              FAILED:  { name: 'Failed',  color: 'D93F0B', description: 'Process testing failed' }
             };
 
+            const LIMITS = {
+              minDescriptionChars: 20   // shorter PR description -> warning
+            };
+
+            const FAIL_ON_WARNINGS = false;  // true = warnings also give the "Failed" label
+            const MAX_SHOWN = 40;            // findings listed per section in the PR comment
+            const REPORT_MARKER = '<!-- process-testing-report -->';
+
+            // ===================== Rules =====================
+            const CFML_FILE = /\.(cfm|cfc|cfml|cfs)$/i;
+            const JS_FILE = /\.(js|mjs|ts|vue)$/i;
+            const TEST_FILE = /(^|\/)(tests?|specs?|__tests__)\/|(Test|Spec)s?\.cfc$|\.(test|spec)\.(js|mjs|ts)$/i;
+
+            // File names that should not be in a repository
+            const FILE_RULES = [
+              { id: 'env-file', severity: 'error',
+                re: /(^|\/)\.env(\.(?!example$|sample$|template$)[\w.-]+)?$/i,
+                message: 'Environment file (.env) committed - it usually holds passwords and keys' },
+              { id: 'ssh-key-file', severity: 'error',
+                re: /(^|\/)id_(rsa|dsa|ecdsa|ed25519)$/i,
+                message: 'SSH private key file committed' },
+              { id: 'credentials-file', severity: 'error',
+                re: /(^|\/)(credentials|secrets?)\.(json|ya?ml|xml|properties|txt)$/i,
+                message: 'Credentials file committed' },
+              { id: 'key-file', severity: 'warning',
+                re: /\.(pem|key|p12|pfx|jks|keystore)$/i,
+                message: 'Key or certificate file - check that it holds no private key' },
+              { id: 'cf-server-config', severity: 'warning',
+                re: /(^|\/)(neo-[\w-]+\.xml|password\.properties|seed\.properties|lucee-(web|server)\.xml(\.cfm)?)$/i,
+                message: 'ColdFusion server config file - it can contain datasource passwords' },
+              { id: 'archive-or-binary', severity: 'warning',
+                re: /\.(zip|7z|rar|tar|gz|jar|war|exe|dll|bak|dump|sqlite|mdb)$/i,
+                message: 'Archive, binary or backup file - should this be in the repository?' },
+              { id: 'sensitive-area', severity: 'info',
+                re: /(^|\/)(Application\.cf[cm]|box\.json|server\.json|package(-lock)?\.json|bitbucket-pipelines\.yml|\.htaccess|web\.config)$|(^|\/)\.github\/workflows\/|\.sql$/i,
+                message: 'Sensitive area changed (app config, dependencies, pipeline or database script) - review carefully' }
+            ];
+
+            // Rules for every added line, any file type (the matched text is never printed)
+            const LINE_RULES = [
+              { id: 'conflict-marker', severity: 'error', re: /^(<{7}|>{7})(\s|$)/,
+                message: 'Merge conflict marker left in code' },
+              { id: 'private-key', severity: 'error', re: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----/,
+                message: 'Private key in code' },
+              { id: 'aws-key', severity: 'error', re: /\bAKIA[0-9A-Z]{16}\b/,
+                message: 'AWS access key in code' },
+              { id: 'github-token', severity: 'error', re: /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,})\b/,
+                message: 'GitHub token in code' },
+              { id: 'slack-token', severity: 'error', re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/,
+                message: 'Slack token in code' },
+              { id: 'google-api-key', severity: 'error', re: /\bAIza[0-9A-Za-z_-]{35}\b/,
+                message: 'Google API key in code' },
+              { id: 'stripe-live-key', severity: 'error', re: /\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b/,
+                message: 'Stripe LIVE secret key in code' },
+              { id: 'stripe-test-key', severity: 'warning', re: /\b(?:sk|rk)_test_[0-9A-Za-z]{16,}\b/,
+                message: 'Stripe test key in code - keep keys in settings, not in code' },
+              { id: 'hardcoded-credential', severity: 'warning',
+                re: /\b(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token)\b["']?\s*[:=]\s*["'][^"'#\s]{6,}["']/i,
+                message: 'Possible hard-coded password or key' },
+              { id: 'credential-in-url', severity: 'warning', re: /\b[a-z][a-z0-9+.-]*:\/\/[^\/\s:@"']+:[^\/\s@"']+@/i,
+                message: 'Username and password inside a URL' }
+            ];
+
+            // ColdFusion rules (added lines in .cfm / .cfc / .cfml / .cfs files, comments skipped)
+            const CFML_RULES = [
+              { id: 'debug-output', severity: 'warning', re: /<cfdump\b|\bwriteDump\s*\(/i,
+                message: 'Debug output left in code (cfdump / writeDump)' },
+              { id: 'abort', severity: 'warning', re: /<cfabort\b|(^|[^\w.])abort\s*;/i,
+                message: 'cfabort / abort left in code - it stops the page' },
+              { id: 'evaluate', severity: 'warning', re: /\bevaluate\s*\(/i,
+                message: 'evaluate() can run user-supplied code - avoid it' },
+              { id: 'cfexecute', severity: 'warning', re: /<cfexecute\b/i,
+                message: 'cfexecute runs system commands - check the input is safe' },
+              { id: 'user-input-path', severity: 'warning',
+                re: /<cf(?:include|file|content|directory|location)\b[^>]*#\s*(?:url|form|cgi|cookie)\./i,
+                message: 'File path or redirect built from user input (url / form / cgi / cookie)' }
+            ];
+
+            const JS_RULES = [
+              { id: 'console-log', severity: 'warning', re: /\bconsole\.(log|debug)\s*\(/,
+                message: 'console.log left in code' },
+              { id: 'debugger', severity: 'warning', re: /(^|[^\w.])debugger\s*;?\s*$/,
+                message: 'debugger statement left in code' }
+            ];
+
+            // SQL built with #variables# and no cfqueryparam on the same line (a guess, so only a warning)
+            function looksLikeSqlInjection(text) {
+              if (/cfqueryparam|queryparam/i.test(text)) return false;
+              if (!/#[^#\s][^#]*#/.test(text)) return false;
+              return /\b(select|insert\s+into|update|delete\s+from|where|order\s+by|group\s+by|values|join)\b/i.test(text);
+            }
+
+            // Raw user input printed without encoding (a guess, so only a warning)
+            function looksLikeUnencodedUserOutput(text) {
+              if (!/#\s*(?:url|form|cgi|cookie)\.[\w.\[\]"']+\s*#/i.test(text)) return false;
+              if (/encodeFor\w*|htmlEditFormat|htmlCodeFormat|xmlFormat|cfqueryparam|queryparam|\bval\s*\(|isNumeric|cflocation/i.test(text)) return false;
+              return true;
+            }
+
+            const CHECKED = [
+              'Merge conflicts with the base branch, and whether the branch is behind it',
+              'Size of the change and whether the PR has a description',
+              'Files that should not be committed (.env, keys, credentials, ColdFusion server config, archives)',
+              'Secrets in added lines (private keys, AWS / GitHub / Slack / Google keys, Stripe live keys, hard-coded passwords)',
+              'Leftover conflict markers, debug output (cfdump, writeDump, cfabort, console.log) and new TODO comments',
+              'ColdFusion risks in added lines (SQL without cfqueryparam, unencoded user output, evaluate, cfexecute, file or redirect paths from user input)',
+              'Whether source files changed without any test file changing'
+            ];
+
+            // ===================== Helpers =====================
             const { owner, repo } = context.repo;
             const prNumber = context.payload.pull_request.number;
+            const findings = [];
+            const add = (severity, rule, message, file = null, line = null) =>
+              findings.push({ severity, rule, message, file, line });
+            const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-            async function ensureLabel(labelDef) {
+            async function ensureLabel(def) {
               try {
-                await github.rest.issues.getLabel({
-                  owner,
-                  repo,
-                  name: labelDef.name
-                });
+                await github.rest.issues.getLabel({ owner, repo, name: def.name });
               } catch (err) {
                 if (err.status === 404) {
                   await github.rest.issues.createLabel({
-                    owner,
-                    repo,
-                    name: labelDef.name,
-                    color: labelDef.color,
-                    description: labelDef.description
+                    owner, repo, name: def.name, color: def.color, description: def.description
                   });
-                  core.info(`Created missing label "${labelDef.name}".`);
+                  core.info(`Created missing label "${def.name}".`);
                 } else {
                   throw err;
                 }
               }
             }
 
-            // Ensure both Success and Failed labels exist in the repository
+            async function removeLabelIfPresent(name) {
+              try {
+                await github.rest.issues.removeLabel({ owner, repo, issue_number: prNumber, name });
+              } catch (err) {
+                if (err.status !== 404) throw err;   // 404 = label was not on the PR
+              }
+            }
+
+            // GitHub works out "mergeable" in the background, so it can be empty for a few seconds
+            async function getPullRequest() {
+              let pr;
+              for (let attempt = 0; attempt < 6; attempt++) {
+                ({ data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: prNumber }));
+                if (pr.mergeable !== null && pr.mergeable !== undefined) break;
+                await sleep(5000);
+              }
+              return pr;
+            }
+
+            // Added lines of one file, with their line number in the new version of the file
+            function addedLines(patch) {
+              const out = [];
+              let newLine = 0;
+              for (const raw of patch.split('\n')) {
+                const hunk = raw.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+                if (hunk) { newLine = parseInt(hunk[1], 10); continue; }
+                if (raw.startsWith('+')) { out.push({ line: newLine, text: raw.slice(1) }); newLine++; }
+                else if (raw.startsWith('-')) { /* removed line: new-file numbering does not move */ }
+                else if (raw.startsWith('\\')) { /* "\ No newline at end of file" */ }
+                else { newLine++; }
+              }
+              return out;
+            }
+
+            async function upsertReportComment(body) {
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner, repo, issue_number: prNumber, per_page: 100
+              });
+              const existing = comments.find((c) => c.body && c.body.includes(REPORT_MARKER) && c.user && c.user.type === 'Bot');
+              if (existing) {
+                await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+              } else {
+                await github.rest.issues.createComment({ owner, repo, issue_number: prNumber, body });
+              }
+            }
+
+            // ===================== The code review =====================
+            const pr = await getPullRequest();
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner, repo, pull_number: prNumber, per_page: 100
+            });
+
+            // 1. Compared with the base branch: conflicts and how far behind
+            if (pr.mergeable === false || pr.mergeable_state === 'dirty') {
+              add('error', 'merge-conflict', `This branch has merge conflicts with \`${pr.base.ref}\` - resolve them before merging`);
+            } else if (pr.mergeable === null || pr.mergeable === undefined) {
+              add('warning', 'merge-unknown', 'GitHub has not finished checking for merge conflicts, so this was not checked - add the label again in a minute');
+            }
+            try {
+              const { data: cmp } = await github.rest.repos.compareCommitsWithBasehead({
+                owner, repo, basehead: `${pr.base.ref}...${pr.head.sha}`
+              });
+              if (cmp.behind_by > 0) {
+                add('warning', 'behind-base', `Branch is ${cmp.behind_by} commit(s) behind \`${pr.base.ref}\` - update it and re-check`);
+              }
+            } catch (err) {
+              add('info', 'compare-failed', 'Could not compare with the base branch to see if it is behind');
+            }
+
+            // 2. Size and description
+            if (pr.changed_files > files.length) {
+              add('info', 'partial-scan', `Only the first ${files.length} of ${pr.changed_files} changed files were scanned`);
+            }
+            if (files.length > LIMITS.maxFiles) {
+              add('warning', 'large-pr', `${files.length} files changed (limit ${LIMITS.maxFiles}) - consider splitting this PR`);
+            }
+            if ((pr.body || '').trim().length < LIMITS.minDescriptionChars) {
+              add('warning', 'no-description', 'The PR description is empty or very short');
+            }
+
+            // 3. File by file, added lines only
+            let todoCount = 0;
+            for (const f of files) {
+              if (f.status === 'removed') continue;
+              const name = f.filename;
+
+              for (const r of FILE_RULES) {
+                if (r.re.test(name)) add(r.severity, r.id, r.message, name);
+              }
+
+              if (!f.patch) {
+                if (f.changes > 0) add('info', 'not-scanned', 'Diff too large or binary - not scanned', name);
+                continue;
+              }
+
+              const isCfml = CFML_FILE.test(name);
+              const isJs = JS_FILE.test(name);
+
+              for (const { line, text } of addedLines(f.patch)) {
+                for (const r of LINE_RULES) {
+                  if (r.re.test(text)) add(r.severity, r.id, r.message, name, line);
+                }
+                if (/\b(TODO|FIXME|HACK)\b/.test(text)) todoCount++;
+
+                const t = text.trim();
+                const isComment = t.startsWith('//') || t.startsWith('/*') || t.startsWith('*') || t.startsWith('<!---');
+                if (isComment) continue;
+
+                if (isCfml) {
+                  for (const r of CFML_RULES) {
+                    if (r.re.test(text)) add(r.severity, r.id, r.message, name, line);
+                  }
+                  if (looksLikeSqlInjection(text)) {
+                    add('warning', 'sql-injection',
+                      'SQL built with #variables# - use cfqueryparam (a guess from this line, please check)', name, line);
+                  } else if (looksLikeUnencodedUserOutput(text)) {
+                    add('warning', 'unencoded-output',
+                      'User input (url / form / cgi / cookie) used without encoding - use encodeForHTML (a guess, please check)', name, line);
+                  }
+                }
+                if (isJs) {
+                  for (const r of JS_RULES) {
+                    if (r.re.test(text)) add(r.severity, r.id, r.message, name, line);
+                  }
+                }
+              }
+            }
+            if (todoCount > 0) add('info', 'todo', `${todoCount} new TODO / FIXME / HACK comment(s) added`);
+
+            // 4. Source changed but no tests changed
+            const live = files.filter((f) => f.status !== 'removed');
+            const sourceChanged = live.some((f) => (CFML_FILE.test(f.filename) || JS_FILE.test(f.filename)) && !TEST_FILE.test(f.filename));
+            const testChanged = live.some((f) => TEST_FILE.test(f.filename));
+            if (sourceChanged && !testChanged) {
+              add('info', 'no-tests', 'Source files changed but no test files were added or changed');
+            }
+
+            // ===================== Result =====================
+            const errors = findings.filter((f) => f.severity === 'error');
+            const warnings = findings.filter((f) => f.severity === 'warning');
+            const notes = findings.filter((f) => f.severity === 'info');
+            const passed = errors.length === 0 && !(FAIL_ON_WARNINGS && warnings.length > 0);
+
+            function fileLink(file, line) {
+              const path = file.split('/').map(encodeURIComponent).join('/');
+              const url = `${context.serverUrl}/${owner}/${repo}/blob/${pr.head.sha}/${path}${line ? '#L' + line : ''}`;
+              return `[\`${file}${line ? ':' + line : ''}\`](${url})`;
+            }
+
+            function section(title, items) {
+              if (!items.length) return '';
+              let out = `### ${title} (${items.length})\n`;
+              for (const f of items.slice(0, MAX_SHOWN)) {
+                out += `- ${f.file ? fileLink(f.file, f.line) + ' - ' : ''}${f.message}\n`;
+              }
+              if (items.length > MAX_SHOWN) out += `- ...and ${items.length - MAX_SHOWN} more\n`;
+              return out + '\n';
+            }
+
+            const report = [
+              REPORT_MARKER,
+              `## Process Testing: ${passed ? 'Passed' : 'Failed'}`,
+              `Code review of \`${pr.head.ref}\` against \`${pr.base.ref}\` at commit \`${pr.head.sha.slice(0, 7)}\``,
+              `${files.length} file(s) changed, +${pr.additions || 0} / -${pr.deletions || 0} lines`,
+              '',
+              '| Errors | Warnings | Notes |',
+              '|---|---|---|',
+              `| ${errors.length} | ${warnings.length} | ${notes.length} |`,
+              '',
+              findings.length === 0 ? 'No problems found by these checks.\n' : '',
+              section('Errors - must fix', errors) + section('Warnings - please check', warnings) + section('Notes', notes),
+              '<details><summary>What was checked</summary>',
+              '',
+              CHECKED.map((c) => `- ${c}`).join('\n'),
+              '',
+              '</details>',
+              '',
+              '_These are automatic rule checks on the lines this PR adds. They do not replace a human review. To run again, remove the "Process Testing" label and add it again._'
+            ].join('\n');
+
+            await upsertReportComment(report);
+            await core.summary.addRaw(report).write();
+
+            // ===================== Apply the result label =====================
             await ensureLabel(TEST_LABELS.SUCCESS);
             await ensureLabel(TEST_LABELS.FAILED);
 
             // Remove any previous Success / Failed label before applying the new result
-            for (const label of [TEST_LABELS.SUCCESS, TEST_LABELS.FAILED]) {
-              try {
-                await github.rest.issues.removeLabel({
-                  owner,
-                  repo,
-                  issue_number: prNumber,
-                  name: label.name
-                });
-              } catch (err) {
-                // Ignore if label is not currently on the PR
-              }
-            }
+            await removeLabelIfPresent(TEST_LABELS.SUCCESS.name);
+            await removeLabelIfPresent(TEST_LABELS.FAILED.name);
 
-            // Placeholder check: always passes for now
-            const passed = true;
             const resultLabel = passed ? TEST_LABELS.SUCCESS : TEST_LABELS.FAILED;
-
             await github.rest.issues.addLabels({
-              owner,
-              repo,
-              issue_number: prNumber,
-              labels: [resultLabel.name]
+              owner, repo, issue_number: prNumber, labels: [resultLabel.name]
             });
 
-            core.info(`Applied "${resultLabel.name}" to #${prNumber}.`);
+            // Remove the trigger label so it can be added again to re-run the check
+            await removeLabelIfPresent(TRIGGER_LABEL);
+
+            core.info(`Applied "${resultLabel.name}" to #${prNumber}: ${errors.length} error(s), ${warnings.length} warning(s), ${notes.length} note(s).`);
