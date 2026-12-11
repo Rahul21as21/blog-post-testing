@@ -1,0 +1,1 @@
+<cfset test = 'value1' />
