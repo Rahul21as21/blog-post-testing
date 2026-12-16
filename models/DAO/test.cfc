@@ -4,4 +4,5 @@
         <cfdump var="#total#">
         <cfreturn total>
     </cffunction>
+    
 </cfcomponent>
