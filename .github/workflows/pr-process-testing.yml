@@ -107,6 +107,7 @@ jobs:
             const REPORT_MARKER = '<!-- process-testing-report -->';
 
             const fs = require('fs');
+            const path = require('path');
             // ===================== Rules =====================
             const CFML_FILE = /\.(cfm|cfc|cfml|cfs)$/i;
             const JS_FILE = /\.(js|mjs|ts|vue)$/i;
@@ -300,7 +301,11 @@ jobs:
             // 3b. CFLint (ColdFusion) & ESLint (JavaScript / jQuery) results for changed PR files
             const changedSet = new Set(files.filter((f) => f.status !== 'removed').map((f) => f.filename));
             const workspace = process.env.GITHUB_WORKSPACE || process.cwd();
-            const relPath = (p) => (p || '').replace(/\\/g, '/').replace(workspace.replace(/\\/g, '/') + '/', '').replace(/^\.\//, '');
+            const relPath = (p) => {
+              if (!p) return '';
+              const rel = path.isAbsolute(p) ? path.relative(workspace, p) : p;
+              return rel.replace(/\\/g, '/').replace(/^\.\//, '');
+            };
 
             if (fs.existsSync('/tmp/cflint-results.json')) {
               try {
@@ -317,6 +322,8 @@ jobs:
               } catch (e) {
                 add('info', 'cflint-parse', `Could not parse CFLint output: ${e.message}`);
               }
+            } else {
+              add('warning', 'cflint-missing', 'CFLint did not produce a results file — check the "Run CFLint (ColdFusion)" workflow step');
             }
 
             if (fs.existsSync('/tmp/eslint-results.json')) {
@@ -333,6 +340,8 @@ jobs:
               } catch (e) {
                 add('info', 'eslint-parse', `Could not parse ESLint output: ${e.message}`);
               }
+            } else {
+              add('warning', 'eslint-missing', 'ESLint did not produce a results file — check the "Run ESLint (JavaScript / jQuery)" workflow step');
             }
 
             // 4. Source changed but no tests changed
