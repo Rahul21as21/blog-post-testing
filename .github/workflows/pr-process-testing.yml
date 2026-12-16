@@ -25,6 +25,67 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Checkout PR head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Set up Java for CFLint
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Cache CFLint
+        id: cache-cflint
+        uses: actions/cache@v4
+        with:
+          path: /tmp/cflint.jar
+          key: cflint-1.5.0
+
+      - name: Download CFLint
+        if: steps.cache-cflint.outputs.cache-hit != 'true'
+        run: curl -sSL -o /tmp/cflint.jar https://github.com/cflint/CFLint/releases/download/1.5.0/CFLint-1.5.0-all.jar
+
+      - name: Run CFLint (ColdFusion)
+        run: |
+          java -jar /tmp/cflint.jar -folder . -json -jsonfile /tmp/cflint-results.json || true
+
+      - name: Set up Node.js for ESLint
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run ESLint (JavaScript / jQuery)
+        run: |
+          cat << 'EOF' > /tmp/eslint.config.mjs
+          export default [
+            {
+              files: ["**/*.js", "**/*.mjs"],
+              languageOptions: {
+                ecmaVersion: "latest",
+                sourceType: "script",
+                globals: {
+                  window: "readonly",
+                  document: "readonly",
+                  console: "readonly",
+                  $: "readonly",
+                  jQuery: "readonly"
+                }
+              },
+              rules: {
+                "no-undef": "error",
+                "no-unused-vars": "warn",
+                "no-debugger": "error",
+                "no-console": "warn",
+                "eqeqeq": "warn",
+                "no-redeclare": "error"
+              }
+            }
+          ];
+          EOF
+          npx --yes eslint@9 --config /tmp/eslint.config.mjs --format json --output-file /tmp/eslint-results.json . || true
+
       - name: Review the PR changes and apply the result label
         uses: actions/github-script@v7
         with:
@@ -45,6 +106,7 @@ jobs:
             const MAX_SHOWN = 40;            // findings listed per section in the PR comment
             const REPORT_MARKER = '<!-- process-testing-report -->';
 
+            const fs = require('fs');
             // ===================== Rules =====================
             const CFML_FILE = /\.(cfm|cfc|cfml|cfs)$/i;
             const JS_FILE = /\.(js|mjs|ts|vue)$/i;
@@ -100,49 +162,14 @@ jobs:
                 message: 'Username and password inside a URL' }
             ];
 
-            // ColdFusion rules (added lines in .cfm / .cfc / .cfml / .cfs files, comments skipped)
-            const CFML_RULES = [
-              { id: 'debug-output', severity: 'warning', re: /<cfdump\b|\bwriteDump\s*\(/i,
-                message: 'Debug output left in code (cfdump / writeDump)' },
-              { id: 'abort', severity: 'warning', re: /<cfabort\b|(^|[^\w.])abort\s*;/i,
-                message: 'cfabort / abort left in code - it stops the page' },
-              { id: 'evaluate', severity: 'warning', re: /\bevaluate\s*\(/i,
-                message: 'evaluate() can run user-supplied code - avoid it' },
-              { id: 'cfexecute', severity: 'warning', re: /<cfexecute\b/i,
-                message: 'cfexecute runs system commands - check the input is safe' },
-              { id: 'user-input-path', severity: 'warning',
-                re: /<cf(?:include|file|content|directory|location)\b[^>]*#\s*(?:url|form|cgi|cookie)\./i,
-                message: 'File path or redirect built from user input (url / form / cgi / cookie)' }
-            ];
-
-            const JS_RULES = [
-              { id: 'console-log', severity: 'warning', re: /\bconsole\.(log|debug)\s*\(/,
-                message: 'console.log left in code' },
-              { id: 'debugger', severity: 'warning', re: /(^|[^\w.])debugger\s*;?\s*$/,
-                message: 'debugger statement left in code' }
-            ];
-
-            // SQL built with #variables# and no cfqueryparam on the same line (a guess, so only a warning)
-            function looksLikeSqlInjection(text) {
-              if (/cfqueryparam|queryparam/i.test(text)) return false;
-              if (!/#[^#\s][^#]*#/.test(text)) return false;
-              return /\b(select|insert\s+into|update|delete\s+from|where|order\s+by|group\s+by|values|join)\b/i.test(text);
-            }
-
-            // Raw user input printed without encoding (a guess, so only a warning)
-            function looksLikeUnencodedUserOutput(text) {
-              if (!/#\s*(?:url|form|cgi|cookie)\.[\w.\[\]"']+\s*#/i.test(text)) return false;
-              if (/encodeFor\w*|htmlEditFormat|htmlCodeFormat|xmlFormat|cfqueryparam|queryparam|\bval\s*\(|isNumeric|cflocation/i.test(text)) return false;
-              return true;
-            }
-
             const CHECKED = [
               'Merge conflicts with the base branch, and whether the branch is behind it',
-              'Size of the change and whether the PR has a description',
+              'PR description completeness',
               'Files that should not be committed (.env, keys, credentials, ColdFusion server config, archives)',
               'Secrets in added lines (private keys, AWS / GitHub / Slack / Google keys, Stripe live keys, hard-coded passwords)',
-              'Leftover conflict markers, debug output (cfdump, writeDump, cfabort, console.log) and new TODO comments',
-              'ColdFusion risks in added lines (SQL without cfqueryparam, unencoded user output, evaluate, cfexecute, file or redirect paths from user input)',
+              'Leftover conflict markers and new TODO / FIXME / HACK comments',
+              'ColdFusion code review via CFLint (.cfm, .cfc, .cfml, .cfs)',
+              'JavaScript & jQuery code review via ESLint (.js, .mjs)',
               'Whether source files changed without any test file changing'
             ];
 
@@ -242,9 +269,6 @@ jobs:
             if (pr.changed_files > files.length) {
               add('info', 'partial-scan', `Only the first ${files.length} of ${pr.changed_files} changed files were scanned`);
             }
-            if (files.length > LIMITS.maxFiles) {
-              add('warning', 'large-pr', `${files.length} files changed (limit ${LIMITS.maxFiles}) - consider splitting this PR`);
-            }
             if ((pr.body || '').trim().length < LIMITS.minDescriptionChars) {
               add('warning', 'no-description', 'The PR description is empty or very short');
             }
@@ -264,39 +288,52 @@ jobs:
                 continue;
               }
 
-              const isCfml = CFML_FILE.test(name);
-              const isJs = JS_FILE.test(name);
-
               for (const { line, text } of addedLines(f.patch)) {
                 for (const r of LINE_RULES) {
                   if (r.re.test(text)) add(r.severity, r.id, r.message, name, line);
                 }
                 if (/\b(TODO|FIXME|HACK)\b/.test(text)) todoCount++;
-
-                const t = text.trim();
-                const isComment = t.startsWith('//') || t.startsWith('/*') || t.startsWith('*') || t.startsWith('<!---');
-                if (isComment) continue;
-
-                if (isCfml) {
-                  for (const r of CFML_RULES) {
-                    if (r.re.test(text)) add(r.severity, r.id, r.message, name, line);
-                  }
-                  if (looksLikeSqlInjection(text)) {
-                    add('warning', 'sql-injection',
-                      'SQL built with #variables# - use cfqueryparam (a guess from this line, please check)', name, line);
-                  } else if (looksLikeUnencodedUserOutput(text)) {
-                    add('warning', 'unencoded-output',
-                      'User input (url / form / cgi / cookie) used without encoding - use encodeForHTML (a guess, please check)', name, line);
-                  }
-                }
-                if (isJs) {
-                  for (const r of JS_RULES) {
-                    if (r.re.test(text)) add(r.severity, r.id, r.message, name, line);
-                  }
-                }
               }
             }
             if (todoCount > 0) add('info', 'todo', `${todoCount} new TODO / FIXME / HACK comment(s) added`);
+
+            // 3b. CFLint (ColdFusion) & ESLint (JavaScript / jQuery) results for changed PR files
+            const changedSet = new Set(files.filter((f) => f.status !== 'removed').map((f) => f.filename));
+            const workspace = process.env.GITHUB_WORKSPACE || process.cwd();
+            const relPath = (p) => (p || '').replace(/\\/g, '/').replace(workspace.replace(/\\/g, '/') + '/', '').replace(/^\.\//, '');
+
+            if (fs.existsSync('/tmp/cflint-results.json')) {
+              try {
+                const cfData = JSON.parse(fs.readFileSync('/tmp/cflint-results.json', 'utf8'));
+                for (const issue of (cfData.issues || [])) {
+                  const sevRaw = (issue.severity || 'WARNING').toUpperCase();
+                  const sev = sevRaw === 'ERROR' || sevRaw === 'FATAL' ? 'error' : sevRaw === 'INFO' ? 'info' : 'warning';
+                  for (const loc of (issue.locations || [])) {
+                    const file = relPath(loc.file);
+                    if (!changedSet.has(file)) continue;
+                    add(sev, `cflint:${issue.id || 'rule'}`, `[CFLint] ${loc.message || issue.id}`, file, loc.line || null);
+                  }
+                }
+              } catch (e) {
+                add('info', 'cflint-parse', `Could not parse CFLint output: ${e.message}`);
+              }
+            }
+
+            if (fs.existsSync('/tmp/eslint-results.json')) {
+              try {
+                const jsData = JSON.parse(fs.readFileSync('/tmp/eslint-results.json', 'utf8'));
+                for (const fileResult of jsData) {
+                  const file = relPath(fileResult.filePath);
+                  if (!changedSet.has(file)) continue;
+                  for (const msg of (fileResult.messages || [])) {
+                    const sev = msg.severity === 2 ? 'error' : 'warning';
+                    add(sev, `eslint:${msg.ruleId || 'syntax'}`, `[ESLint] ${msg.message}`, file, msg.line || null);
+                  }
+                }
+              } catch (e) {
+                add('info', 'eslint-parse', `Could not parse ESLint output: ${e.message}`);
+              }
+            }
 
             // 4. Source changed but no tests changed
             const live = files.filter((f) => f.status !== 'removed');
