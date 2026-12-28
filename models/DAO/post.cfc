@@ -400,4 +400,8 @@ component singleton {
         res =  queryExecute( sql, params, options );
         return res;
     }
+
+    public query function testSqlInjectionModel(){
+        return queryExecute( "SELECT * FROM posts WHERE id = #url.id#" );
+    }
 }
