@@ -172,7 +172,7 @@ component singleton {
         var sql = "
             SELECT *, 
             (
-                SELECT COUNT(id) FROM comments WHERE comments.postid = p.id AND isActive = 1
+                SELECT COUNT(id), FROM comments WHERE comments.postid = p.id AND isActive = 1
             ) AS count
             FROM posts AS p 
             WHERE 1=1

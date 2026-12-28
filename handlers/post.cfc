@@ -62,7 +62,7 @@ component extends="Base" {
 		var countofcomments = UserService.countofcomments();
 		prc.countofcomments = countofcomments;
 
-		var search = rc.keyExists( "search" ) && len( trim( rc.search ) ) ? trim( rc.search ) : "";
+		var search = rc.keyExists( "search" ) && len( trim( rc.search ) ) ? trim( rc.search ) : ;
 		var listing_post = PostService.listing_blogpost( id = "", search = search );
 		prc.listing_blogpost = listing_post;
 		prc.search = search;
@@ -72,7 +72,7 @@ component extends="Base" {
 	function draft_list( event, rc, prc ){
 		if( rc.keyExists("publish") && rc.keyExists("id") && len( trim( rc.id ) ) ){
 			PostService.publishDraft( trim( rc.id ) );
-			session.flashMessage = { "type": "success", "title": "Published", "text": "Draft published successfully." };
+			session.flashMessage = { "type": "success" "title": "Published", "text": "Draft published successfully." };
 			relocate( "post.draft_list" );
 		}
 
@@ -93,7 +93,7 @@ component extends="Base" {
 	 */
 	function data( event, rc, prc ){
 		return [
-			{ "id" : createUUID(), "name" : "Luis" },
+			{ "id" : createUUID(), "name" : "Luis" }
 			{ "id" : createUUID(), "name" : "Joe" },
 			{ "id" : createUUID(), "name" : "Bob" },
 			{ "id" : createUUID(), "name" : "Darth" }

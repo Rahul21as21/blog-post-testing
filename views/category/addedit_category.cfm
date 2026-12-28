@@ -9,7 +9,7 @@
         <cfset category_description = "" /> 
     </cfif>
 
-    <div class="container-fluid px-3 px-md-4 pb-5">
+    <div class="container-fluid px-3 px-md-4 pb-5"
         <div class="bg-primary text-white rounded p-3 mb-4 shadow-sm d-flex flex-wrap align-items-center justify-content-between gap-2">
             <div class="d-flex align-items-center gap-2">
                 <i class="bi #isEditMode ? 'bi-pencil-square' : 'bi-folder-plus'# fs-4"></i>

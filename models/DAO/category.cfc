@@ -86,12 +86,11 @@ component singleton {
            UPDATE categories 
            SET 
            isActive = 0
-           WHERE id = :id
+           WHERE id = #arguments.id#
         "
+        // params = { value: arguments.id, cf_sql_varchar: "cf_sql_varchar", maxlength: "35" };
 
-        params.id = { value: arguments.id, cf_sql_varchar: "cf_sql_varchar", maxlength: "35" };
-
-        queryExecute( sql, params, options );
+        queryExecute( sql, {}, options );
     }
 
 }
