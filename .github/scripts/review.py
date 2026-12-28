@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PR/code review: Semgrep security rules, syntax checks, CFLint and review notes.
 PR runs check what the PR changes. Other runs scan the whole repository with Semgrep."""
-import hashlib, json, os, re, subprocess, sys, tempfile, urllib.request
+import hashlib, json, os, re, requests, subprocess, sys, tempfile
 import xml.dom.minidom  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml
 
 TMP = os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()
@@ -127,7 +127,10 @@ def syntax():
                                      f"{BASE}...HEAD"]).decode().split("\0")
     jar = os.environ.get("CFLINT_JAR") or os.path.join(TMP, "cflint.jar")
     if not os.path.exists(jar):
-        urllib.request.urlretrieve(CFLINT_URL, jar)
+        r = requests.get(CFLINT_URL, timeout=60)
+        r.raise_for_status()
+        with open(jar, "wb") as h:
+            h.write(r.content)
     with open(jar, "rb") as h:
         if hashlib.sha256(h.read()).hexdigest() != CFLINT_SHA:
             raise RuntimeError("CFLint checksum mismatch")
@@ -165,10 +168,12 @@ def comment(body):
         return
     api = f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/issues"
     def call(url, method="GET", data=None):
-        req = urllib.request.Request(url, method=method, data=data and json.dumps(data).encode(),
-              headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
-        with urllib.request.urlopen(req) as r:
-            return json.load(r)
+        r = requests.request(
+            method, url, json=data, timeout=30,
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+        )
+        r.raise_for_status()
+        return r.json()
     marker = "<!-- code-review -->"
     try:
         old = next((c for c in call(f"{api}/{number}/comments?per_page=100")

@@ -2,7 +2,6 @@ name: Code Review
 
 on:
   pull_request:
-    branches: [main, master, develop]
     types: [opened, reopened, closed, ready_for_review, labeled]
   pull_request_review:
     types: [submitted]
@@ -34,14 +33,14 @@ jobs:
           gh label create "review-failed" --color "D93F0B" --description "Automated code review found issues" --force -R "${{ github.repository }}"
           gh label create "review-success" --color "0E8A16" --description "Automated code review passed" --force -R "${{ github.repository }}"
           gh pr edit "$PR_NUMBER" -R "${{ github.repository }}" --add-label "under review" --remove-label "New Request,needs review,review-failed,review-success" || true
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
 
       - name: Secret scan
         id: secrets
         continue-on-error: true
-        uses: gitleaks/gitleaks-action@v3
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
@@ -58,7 +57,7 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12"
 
@@ -91,13 +90,13 @@ jobs:
   pr-status-labels:
     name: PR status labels
     runs-on: ubuntu-latest
-    if: (github.event_name == 'pull_request' && (github.event.action == 'opened' || github.event.action == 'reopened' || github.event.action == 'closed')) || github.event_name == 'pull_request_review' || github.event_name == 'pull_request_review_comment' || github.event_name == 'issue_comment'
+    if: (github.event_name == 'pull_request' && (github.event.action == 'opened' || github.event.action == 'reopened' || github.event.action == 'closed' || (github.event.action == 'labeled' && github.event.label.name == 'needs review'))) || github.event_name == 'pull_request_review' || github.event_name == 'pull_request_review_comment' || github.event_name == 'issue_comment'
     concurrency:
       group: pr-status-labels-${{ github.event.pull_request.number || github.event.issue.number }}
       cancel-in-progress: false
     steps:
       - name: Update status label
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         with:
           script: |
             const STATUS = {
