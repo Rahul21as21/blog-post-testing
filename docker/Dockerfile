@@ -37,5 +37,9 @@ RUN cd ${APP_DIR} && box install --production
 # WARM UP THE SERVER
 RUN ${BUILD_DIR}/util/warmup-server.sh
 
+# Run as non-root user
+RUN useradd -m -u 1001 appuser && chown -R appuser:appuser ${APP_DIR}
+USER appuser
+
 # Run it
 CMD $BUILD_DIR/run.sh
