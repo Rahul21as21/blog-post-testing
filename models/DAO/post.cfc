@@ -72,7 +72,8 @@ component singleton {
             params.authorName = { value: trim( arguments.authorName ), cfsqltype: "cf_sql_varchar", maxlength: "100", null: !len( trim( arguments.authorName ) ) };
             params.shortSummary = { value: trim( arguments.shortSummary ), cfsqltype: "cf_sql_varchar", maxlength: "255" };
             params.postStatus = { value: normalizedStatus, cfsqltype: "cf_sql_varchar", maxlength: "20" };
-            params.id = {value: arguments.id, cfsqltype: "cf_sql_varchar", maxlength: "35"};
+            var params = {};
+        params.id = {value: arguments.id, cfsqltype: "cf_sql_varchar", maxlength: "35"};
 
             queryExecute( sql, params, options );
 
@@ -80,7 +81,7 @@ component singleton {
             return arguments.id;
         }
         else{
-            var id = createUUID();
+            var newId = createUUID();
             var options = { datasource: settings.dsn };
             var sql = "
                 INSERT INTO posts ( id, post_title, post_description, image_path, website_link, author_name, short_summary, post_status, createdAt ) VALUES
@@ -97,7 +98,7 @@ component singleton {
                 )
             ";
 
-            params.id = { value: id, cfsqltype: "cf_sql_varchar", maxlength: "35"};
+            params.id = { value: newId, cfsqltype: "cf_sql_varchar", maxlength: "35"};
             params.title = { value: arguments.title, cfsqltype: "cf_sql_varchar", maxlength: "255"};
             params.description = { value: arguments.description};
             params.imagePath = { value: trim( arguments.imagePath ), cfsqltype: "cf_sql_varchar", maxlength: "255", null: !len( trim( arguments.imagePath ) ) };
@@ -108,15 +109,15 @@ component singleton {
 
             queryExecute( sql, params, options );
 
-            var categorymapping = categorymapping( id, arguments.categories);
-            return id;
+            var categorymapping = categorymapping( newId, arguments.categories);
+            return newId;
         }
     }
 
     public string function categorymapping( string postid, string categories){
         var categoryid = listToArray(arguments.categories);
 
-        for (i=1; i <= arrayLen(categoryid);i++){
+        for (var i=1; i <= arrayLen(categoryid);i++){
             var options = { datasource: settings.dsn };
             var sql = "
                 INSERT INTO posts_categories (postId, categoryId) VALUES
@@ -126,6 +127,7 @@ component singleton {
                 )
             ";
 
+            var params = {};
             params.postId = {value: arguments.postid, cfsqltype: "cf_sql_varchar", maxlength: "35"};
             params.categoryId = {value: categoryid[i], cfsqltype: "cf_sql_varchar", maxlength: "35"};
 
@@ -140,13 +142,14 @@ component singleton {
                DELETE FROM posts_categories WHERE postid = :postid
         ";
 
+        var params = {};
         params.postid = {value: arguments.postid, cfsqltype: "cf_sql_varchar", maxlength: "35"};
 
         queryExecute( sql, params, options );
 
         var categoryid = listToArray(arguments.categories);
 
-        for (i=1; i <= arrayLen(categoryid);i++){
+        for (var i=1; i <= arrayLen(categoryid);i++){
             var options = { datasource: settings.dsn };
             var sql = "
                 INSERT INTO posts_categories (postId, categoryId) VALUES
@@ -182,7 +185,8 @@ component singleton {
         if(len(arguments.id) != 0){
             sql &= " AND p.id = :id";
 
-            params.id = {value: arguments.id, cfsqltype: "cf_sql_varchar", maxlength: "35"};
+            var params = {};
+        params.id = {value: arguments.id, cfsqltype: "cf_sql_varchar", maxlength: "35"};
         } else if( len( trim( arguments.postStatus ) ) ){
             sql &= " AND p.post_status = :postStatus";
             params.postStatus = { value: lCase( trim( arguments.postStatus ) ), cfsqltype: "cf_sql_varchar", maxlength: "20" };
@@ -301,6 +305,7 @@ component singleton {
         WHERE
         id = :id";
 
+        var params = {};
         params.id = {value: arguments.id, cfsqltype: "cf_sql_varchar", maxlength: "35"};
 
         queryExecute( sql, params, options );
@@ -399,9 +404,5 @@ component singleton {
 
         res =  queryExecute( sql, params, options );
         return res;
-    }
-
-    public query function testSqlInjectionModel(){
-        return queryExecute( "SELECT * FROM posts WHERE id = #url.id#" );
     }
 }

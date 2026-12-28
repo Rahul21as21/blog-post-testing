@@ -9,7 +9,7 @@
         <cfset category_description = "" /> 
     </cfif>
 
-    <div class="container-fluid px-3 px-md-4 pb-5"
+    <div class="container-fluid px-3 px-md-4 pb-5">
         <div class="bg-primary text-white rounded p-3 mb-4 shadow-sm d-flex flex-wrap align-items-center justify-content-between gap-2">
             <div class="d-flex align-items-center gap-2">
                 <i class="bi #isEditMode ? 'bi-pencil-square' : 'bi-folder-plus'# fs-4"></i>
@@ -35,7 +35,7 @@
                             <div class="mb-4">
                                 <label for="catTitleField" class="form-label fw-semibold">Category Title <span class="text-danger">*</span></label>
                                 <input type="text" id="catTitleField" name="category_title" class="title form-control form-control-lg" value="#encodeForHTMLAttribute(category_title)#" placeholder="e.g., ColdFusion, DevOps, Tutorials..." />
-                                <div class="form-text">Short, clear names work best in navigation filters and post badges.#now##</div>
+                                <div class="form-text">Short, clear names work best in navigation filters and post badges.</div>
                             </div>
 
                             <div class="mb-2">

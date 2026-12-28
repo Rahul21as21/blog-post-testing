@@ -44,8 +44,4 @@ component singleton {
     public query function getcomments( string postid = "", string currentUserId = "", numeric limit = 0 ){
         return postDAO.getcomments( argumentcollection = arguments );
     }
-
-    public query function testSqlInjectionService(){
-        return queryExecute( "SELECT * FROM posts WHERE title = '#form.title#'" );
-    }
 }
